@@ -13,6 +13,7 @@ import {
   stateToCsv,
   toCents,
   toISO,
+  weekDots,
 } from "./planner.js";
 
 const WEEK_COUNT_KEY = "paycheck-planner-weeks";
@@ -37,6 +38,7 @@ const ui = {
   weekCount: loadWeekCount(),
   selected: 0,
   editing: null,
+  tab: "paycheck",
 };
 
 const $ = (id) => document.getElementById(id);
@@ -93,7 +95,9 @@ function payFromName(payFrom) {
 }
 
 function hasEntries() {
-  return ui.state.bills.length + ui.state.incomes.length + ui.state.cards.length > 0;
+  const buckets = ui.state.buckets || [];
+  const transactions = buckets.reduce((sum, bucket) => sum + bucket.transactions.length, 0);
+  return ui.state.bills.length + ui.state.incomes.length + ui.state.cards.length + buckets.length + transactions > 0;
 }
 
 function countLabel(count, singular, plural) {
@@ -110,18 +114,17 @@ function leftoverNote(week) {
 }
 
 function reserveDetail(row) {
-  const weeks = `${row.weeksElapsed} of ${row.weekCount} weeks`;
-  if (row.status === "ready") return `Saved · ${weeks} · ${escapeHtml(row.payFromLabel)} pays ${formatDay(row.cashDate)}`;
+  if (row.status === "ready") return `Saved · ${escapeHtml(row.payFromLabel)} pays ${formatDay(row.cashDate)}`;
   if (row.status === "due") {
     const where = row.payFrom === "checking"
       ? `leaves checking ${formatDay(row.dueDate)}`
       : `${escapeHtml(row.payFromLabel)} pays ${formatDay(row.cashDate)}`;
-    return `Due this week · ${weeks} · ${where}`;
+    return `Due this week · ${where}`;
   }
   const where = row.payFrom === "checking"
     ? "Checking"
     : `${escapeHtml(row.payFromLabel)} pays ${formatDay(row.cashDate)}`;
-  return `${weeks} · ${formatMoney(row.reservedCents)} of ${formatMoney(row.amountCents)} · due ${formatDay(row.dueDate)} · ${where}`;
+  return `${formatMoney(row.reservedCents)} of ${formatMoney(row.amountCents)} · due ${formatDay(row.dueDate)} · ${where}`;
 }
 
 function setFormError(message) {
@@ -186,12 +189,26 @@ function cancelEdit() {
   if (!editing || editing.type === "bill") resetBillForm();
   if (!editing || editing.type === "income") resetIncomeForm();
   if (!editing || editing.type === "card") resetCardForm();
+  if (!editing || editing.type === "bucket") resetBucketForm();
   setFormError("");
+  setSpendError("");
   render();
 }
 
-function line(name, detail, amount, amountClass) {
-  return `<li><div><b>${escapeHtml(name)}</b><small>${detail}</small></div><span class="money ${amountClass || ""}">${amount}</span></li>`;
+function resetBucketForm() {
+  $("bucket-form").reset();
+}
+
+function dotsHtml(weeksElapsed, weekCount, status) {
+  const dots = weekDots(weeksElapsed, weekCount, status);
+  const marks = Array.from({ length: dots.total }, (_, index) => (
+    `<span class="dot${index < dots.filled ? " is-on" : ""}"></span>`
+  )).join("");
+  return `<span class="dots" role="img" aria-label="${dots.filled} of ${dots.total} weeks in the account">${marks}</span>`;
+}
+
+function line(name, detail, amount, amountClass, dots) {
+  return `<li><div><span class="line-title"><b>${escapeHtml(name)}</b>${dots || ""}</span><small>${detail}</small></div><span class="money ${amountClass || ""}">${amount}</span></li>`;
 }
 
 function renderPlan() {
@@ -214,14 +231,21 @@ function renderPlan() {
   const setAsides = week.setAsides.length
     ? `<ul class="lines">${week.setAsides.map((row) => line(
       row.name,
-      `Week ${row.weekIndex} of ${row.weekCount} · due ${formatDay(row.dueDate)} · ${escapeHtml(row.payFromLabel)}`,
+      `Due ${formatDay(row.dueDate)} · ${escapeHtml(row.payFromLabel)}`,
       formatMoney(row.amountCents),
       "out",
+      dotsHtml(row.weekIndex, row.weekCount, row.weekIndex >= row.weekCount ? "due" : "saving"),
     )).join("")}</ul>`
     : `<p class="empty">No bill slices fall in this week.</p>`;
 
   const reserves = week.reserves.length
-    ? `<ul class="lines">${week.reserves.map((row) => line(row.name, reserveDetail(row), formatMoney(row.reservedCents))).join("")}</ul>`
+    ? `<ul class="lines">${week.reserves.map((row) => line(
+      row.name,
+      reserveDetail(row),
+      formatMoney(row.reservedCents),
+      "",
+      dotsHtml(row.weeksElapsed, row.weekCount, row.status),
+    )).join("")}</ul>`
     : `<p class="empty">Nothing needs to be held for bills this week.</p>`;
 
   const payments = week.payments.length
@@ -286,19 +310,31 @@ function renderPlan() {
     ${cardBlock}`;
 }
 
-function savedItem(name, detail, type, id) {
-  return `<li><div><b>${escapeHtml(name)}</b><small>${detail}</small></div><div class="row-actions"><button type="button" data-edit="${type}" data-id="${escapeHtml(id)}">Edit</button><button type="button" data-delete="${type}" data-id="${escapeHtml(id)}">Delete</button></div></li>`;
+function savedItem(name, detail, type, id, dots) {
+  return `<li><div><span class="line-title"><b>${escapeHtml(name)}</b>${dots || ""}</span><small>${detail}</small></div><div class="row-actions"><button type="button" data-edit="${type}" data-id="${escapeHtml(id)}">Edit</button><button type="button" data-delete="${type}" data-id="${escapeHtml(id)}">Delete</button></div></li>`;
+}
+
+function currentWeek() {
+  const plan = buildPlan(ui.state, { weekCount: ui.weekCount });
+  const index = Math.min(ui.selected, Math.max(plan.weeks.length - 1, 0));
+  return { plan, index, week: plan.weeks[index] };
 }
 
 function renderLists() {
+  const { week } = currentWeek();
   const bills = [...ui.state.bills].sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.name.localeCompare(b.name));
   const incomes = [...ui.state.incomes].sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name));
-  $("bill-list").innerHTML = bills.map((bill) => savedItem(
-    bill.name,
-    `${formatMoney(toCents(bill.amount))} · ${escapeHtml(FREQUENCY_LABEL[bill.frequency] || bill.frequency)} · next ${formatDay(nextOnOrAfter(bill.dueDate, bill.frequency))} · ${escapeHtml(payFromName(bill.payFrom))}`,
-    "bill",
-    bill.id,
-  )).join("");
+  $("bill-list").innerHTML = bills.map((bill) => {
+    const rows = week.reserves.filter((row) => row.billId === bill.id);
+    const row = rows.find((item) => item.status === "saving") || rows[0];
+    return savedItem(
+      bill.name,
+      `${formatMoney(toCents(bill.amount))} · ${escapeHtml(FREQUENCY_LABEL[bill.frequency] || bill.frequency)} · next ${formatDay(nextOnOrAfter(bill.dueDate, bill.frequency))} · ${escapeHtml(payFromName(bill.payFrom))}`,
+      "bill",
+      bill.id,
+      row ? dotsHtml(row.weeksElapsed, row.weekCount, row.status) : "",
+    );
+  }).join("");
   $("income-list").innerHTML = incomes.map((income) => savedItem(
     income.name,
     `${formatMoney(toCents(income.amount))} · ${escapeHtml(FREQUENCY_LABEL[income.frequency] || income.frequency)} · ${formatDay(income.frequency === "once" ? income.date : nextOnOrAfter(income.date, income.frequency))}`,
@@ -313,8 +349,119 @@ function renderLists() {
   )).join("");
 }
 
+function weekTransactions(bucket, week) {
+  return bucket.transactions
+    .filter((item) => item.date >= week.start && item.date <= week.end)
+    .sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name));
+}
+
+function defaultTxDate(week) {
+  const today = toISO(new Date());
+  return today >= week.start && today <= week.end ? today : week.start;
+}
+
+function setSpendError(message) {
+  const el = $("spend-error");
+  el.hidden = !message;
+  el.textContent = message || "";
+}
+
+function renderSpend() {
+  const { plan, index, week } = currentWeek();
+  ui.selected = index;
+  const buckets = ui.state.buckets || [];
+  const limitCents = buckets.reduce((sum, bucket) => sum + toCents(bucket.limit), 0);
+  const spentCents = buckets.reduce((sum, bucket) => (
+    sum + weekTransactions(bucket, week).reduce((inner, item) => inner + toCents(item.amount), 0)
+  ), 0);
+  const leftCents = limitCents - spentCents;
+  const weeks = plan.weeks.map((item, weekIndex) => `
+    <button type="button" class="week-row spend-week${weekIndex === index ? " is-selected" : ""}" data-week="${weekIndex}" aria-pressed="${weekIndex === index}">
+      <span>${formatRange(item.start, item.end)}${weekIndex === 0 ? "<em>This week</em>" : ""}</span>
+      <span>${formatMoney(item.leftoverCents)}</span>
+    </button>`).join("");
+
+  const blocks = buckets.length
+    ? buckets.map((bucket) => {
+      const items = weekTransactions(bucket, week);
+      const spent = items.reduce((sum, item) => sum + toCents(item.amount), 0);
+      const limit = toCents(bucket.limit);
+      const left = limit - spent;
+      const width = limit > 0 ? Math.min(100, Math.round((spent / limit) * 100)) : 0;
+      const txs = items.length
+        ? `<ul class="lines">${items.map((item) => `
+            <li>
+              <div><b>${escapeHtml(item.name)}</b><small>${formatDay(item.date)}</small></div>
+              <div class="bucket-side">
+                <span class="money out">${formatMoney(toCents(item.amount))}</span>
+                <button type="button" data-delete="transaction" data-id="${escapeHtml(item.id)}" data-bucket="${escapeHtml(bucket.id)}">Delete</button>
+              </div>
+            </li>`).join("")}</ul>`
+        : `<p class="empty">No spending in this week.</p>`;
+      return `<section class="bucket-block">
+        <ul class="lines"><li>
+          <div>
+            <span class="line-title"><b>${escapeHtml(bucket.name)}</b></span>
+            <small>${left < 0 ? `Over by ${formatMoney(Math.abs(left))}` : `${formatMoney(left)} left of ${formatMoney(limit)}`}</small>
+          </div>
+          <div class="bucket-side">
+            <span class="money ${left < 0 ? "out" : ""}">${formatMoney(spent)}</span>
+            <div class="row-actions">
+              <button type="button" data-edit="bucket" data-id="${escapeHtml(bucket.id)}">Edit</button>
+              <button type="button" data-delete="bucket" data-id="${escapeHtml(bucket.id)}">Delete</button>
+            </div>
+          </div>
+        </li></ul>
+        <div class="meter${left < 0 ? " is-over" : ""}" aria-hidden="true"><span style="width:${width}%"></span></div>
+        ${txs}
+        <form class="tx-form" data-bucket="${escapeHtml(bucket.id)}">
+          <label>What<input name="note" autocomplete="off"></label>
+          <label>Amount<input name="amount" type="number" min="0.01" step="0.01" inputmode="decimal"></label>
+          <label>Date<input name="date" type="date" value="${defaultTxDate(week)}"></label>
+          <button type="submit" class="button">Add</button>
+        </form>
+      </section>`;
+    }).join("")
+    : `<p class="empty">Add a weekly bucket, like groceries, then log what you spend in it.</p>`;
+
+  const limitNote = limitCents > week.leftoverCents
+    ? "The weekly limits add up to more than this week's leftover."
+    : "Spent amounts are only the transactions dated in this week.";
+
+  $("spend").innerHTML = `
+    <div class="plan-heading">
+      <div>
+        <p class="eyebrow">${index === 0 ? "This week" : "Selected week"}</p>
+        <h2>${formatRange(week.start, week.end)}</h2>
+      </div>
+    </div>
+    <div class="metrics">
+      <p><span>Left from the paycheck</span><strong>${formatMoney(week.leftoverCents)}</strong></p>
+      <p><span>Spent this week</span><strong>${formatMoney(spentCents)}</strong></p>
+      <p class="${leftCents < 0 ? "is-negative" : "is-primary"}"><span>Left in the limits</span><strong>${formatMoney(leftCents)}</strong></p>
+    </div>
+    <p class="note">${limitNote}</p>
+    ${blocks}
+    <section>
+      <h3>Every week</h3>
+      <div class="week-scroll">
+        <div class="week-head spend-week"><span>Week</span><span>Paycheck left</span></div>
+        ${weeks}
+      </div>
+    </section>`;
+}
+
 function render() {
   $("layout").classList.toggle("has-data", hasEntries());
+  $("paycheck-view").hidden = ui.tab !== "paycheck";
+  $("spending-view").hidden = ui.tab !== "spending";
+  $("spending-view").classList.toggle("has-data", (ui.state.buckets || []).length > 0);
+  $("tab-paycheck").classList.toggle("is-selected", ui.tab === "paycheck");
+  $("tab-spending").classList.toggle("is-selected", ui.tab === "spending");
+  $("tab-paycheck").setAttribute("aria-selected", String(ui.tab === "paycheck"));
+  $("tab-spending").setAttribute("aria-selected", String(ui.tab === "spending"));
+  $("bucket-submit").textContent = ui.editing && ui.editing.type === "bucket" ? "Save bucket" : "Add bucket";
+  $("bucket-cancel").hidden = !(ui.editing && ui.editing.type === "bucket");
   $("clear-all").disabled = !hasEntries();
   $("week-start").value = String(ui.state.weekStartsOn);
   const editing = ui.editing;
@@ -329,6 +476,7 @@ function render() {
   updateIncomeHelp();
   renderPlan();
   renderLists();
+  renderSpend();
 }
 
 function editBill(id) {
@@ -452,7 +600,7 @@ function saveCard(event) {
   persist();
 }
 
-function deleteBy(type, id) {
+function deleteBy(type, id, bucketId) {
   if (type === "bill") {
     ui.state = { ...ui.state, bills: ui.state.bills.filter((bill) => bill.id !== id) };
   } else if (type === "income") {
@@ -463,12 +611,26 @@ function deleteBy(type, id) {
       cards: ui.state.cards.filter((card) => card.id !== id),
       bills: ui.state.bills.map((bill) => (bill.payFrom === id ? { ...bill, payFrom: "checking" } : bill)),
     };
+  } else if (type === "bucket") {
+    ui.state = { ...ui.state, buckets: (ui.state.buckets || []).filter((bucket) => bucket.id !== id) };
+  } else if (type === "transaction") {
+    ui.state = {
+      ...ui.state,
+      buckets: (ui.state.buckets || []).map((bucket) => (
+        bucket.id === bucketId
+          ? { ...bucket, transactions: bucket.transactions.filter((item) => item.id !== id) }
+          : bucket
+      )),
+    };
+  } else {
+    return;
   }
   if (ui.editing && ui.editing.type === type && ui.editing.id === id) {
     ui.editing = null;
     if (type === "bill") resetBillForm();
     if (type === "income") resetIncomeForm();
     if (type === "card") resetCardForm();
+    if (type === "bucket") resetBucketForm();
   }
   setFormError("");
   persist();
@@ -485,9 +647,10 @@ function downloadCsv() {
   link.click();
   link.remove();
   URL.revokeObjectURL(url);
-  const count = ui.state.bills.length + ui.state.incomes.length + ui.state.cards.length;
+  const buckets = (ui.state.buckets || []).length;
+  const count = ui.state.bills.length + ui.state.incomes.length + ui.state.cards.length + buckets;
   setBackupMessage(count
-    ? `Downloaded ${countLabel(ui.state.bills.length, "bill", "bills")}, ${countLabel(ui.state.incomes.length, "income entry", "income entries")}, and ${countLabel(ui.state.cards.length, "card", "cards")}. That file is the backup.`
+    ? `Downloaded ${countLabel(ui.state.bills.length, "bill", "bills")}, ${countLabel(ui.state.incomes.length, "income entry", "income entries")}, ${countLabel(ui.state.cards.length, "card", "cards")}, and ${countLabel(buckets, "spending bucket", "spending buckets")}. That file is the backup.`
     : "Downloaded an empty backup.");
 }
 
@@ -496,23 +659,93 @@ function uploadCsv(file) {
   reader.onload = () => {
     try {
       const next = csvToState(String(reader.result));
-      if (hasEntries() && !window.confirm("Replace the bills, income, and cards in this browser with this file?")) return;
+      if (hasEntries() && !window.confirm("Replace the bills, income, cards, and spending in this browser with this file?")) return;
       ui.state = next;
       ui.selected = 0;
       ui.editing = null;
       resetBillForm();
       resetIncomeForm();
       resetCardForm();
+      resetBucketForm();
       setFormError("");
+      setSpendError("");
       saveState(ui.state);
       render();
-      setBackupMessage(`Restored ${countLabel(next.bills.length, "bill", "bills")}, ${countLabel(next.incomes.length, "income entry", "income entries")}, and ${countLabel(next.cards.length, "card", "cards")}. Saved in this browser.`);
+      setBackupMessage(`Restored ${countLabel(next.bills.length, "bill", "bills")}, ${countLabel(next.incomes.length, "income entry", "income entries")}, ${countLabel(next.cards.length, "card", "cards")}, and ${countLabel(next.buckets.length, "spending bucket", "spending buckets")}. Saved in this browser.`);
     } catch (error) {
       setBackupMessage(error.message || "That file could not be read.", true);
     }
   };
   reader.onerror = () => setBackupMessage("That file could not be read.", true);
   reader.readAsText(file);
+}
+
+function editBucket(id) {
+  const bucket = (ui.state.buckets || []).find((item) => item.id === id);
+  if (!bucket) return;
+  ui.editing = { type: "bucket", id };
+  ui.tab = "spending";
+  setSpendError("");
+  render();
+  $("bucket-name").value = bucket.name;
+  $("bucket-limit").value = String(bucket.limit);
+  $("bucket-name").focus();
+}
+
+function saveBucket(event) {
+  event.preventDefault();
+  const name = $("bucket-name").value.trim();
+  const limit = parseAmount($("bucket-limit").value);
+  if (!name || limit == null) {
+    setSpendError("Enter a name and a weekly limit.");
+    return;
+  }
+  const buckets = ui.state.buckets || [];
+  const editingId = ui.editing && ui.editing.type === "bucket" ? ui.editing.id : null;
+  if (buckets.some((bucket) => bucket.id !== editingId && bucket.name.toLowerCase() === name.toLowerCase())) {
+    setSpendError("A bucket with that name is already in the list.");
+    return;
+  }
+  const existing = buckets.find((bucket) => bucket.id === editingId);
+  const next = {
+    id: existing ? existing.id : uid(),
+    name,
+    limit,
+    transactions: existing ? existing.transactions : [],
+  };
+  ui.state = {
+    ...ui.state,
+    buckets: existing
+      ? buckets.map((bucket) => (bucket.id === next.id ? next : bucket))
+      : [...buckets, next],
+  };
+  ui.editing = null;
+  resetBucketForm();
+  setSpendError("");
+  persist();
+}
+
+function addTransaction(form) {
+  const bucketId = form.dataset.bucket;
+  const name = form.elements.note.value.trim();
+  const amount = parseAmount(form.elements.amount.value);
+  const date = form.elements.date.value;
+  if (!name || amount == null || !date) {
+    setSpendError("Enter what you spent, the amount, and the date.");
+    return;
+  }
+  const buckets = ui.state.buckets || [];
+  if (!buckets.some((bucket) => bucket.id === bucketId)) return;
+  ui.state = {
+    ...ui.state,
+    buckets: buckets.map((bucket) => (
+      bucket.id === bucketId
+        ? { ...bucket, transactions: [...bucket.transactions, { id: uid(), name, amount, date }] }
+        : bucket
+    )),
+  };
+  setSpendError("");
+  persist();
 }
 
 function fillWeekStart() {
@@ -525,9 +758,19 @@ function bind() {
   $("bill-form").addEventListener("submit", saveBill);
   $("income-form").addEventListener("submit", saveIncome);
   $("card-form").addEventListener("submit", saveCard);
+  $("bucket-form").addEventListener("submit", saveBucket);
   $("bill-cancel").addEventListener("click", cancelEdit);
   $("income-cancel").addEventListener("click", cancelEdit);
   $("card-cancel").addEventListener("click", cancelEdit);
+  $("bucket-cancel").addEventListener("click", cancelEdit);
+  $("tab-paycheck").addEventListener("click", () => {
+    ui.tab = "paycheck";
+    render();
+  });
+  $("tab-spending").addEventListener("click", () => {
+    ui.tab = "spending";
+    render();
+  });
   $("bill-frequency").addEventListener("change", updateBillHelp);
   $("income-frequency").addEventListener("change", updateIncomeHelp);
   $("week-start").addEventListener("change", (event) => {
@@ -535,26 +778,30 @@ function bind() {
     persist();
   });
   $("load-example").addEventListener("click", () => {
-    if (hasEntries() && !window.confirm("Replace your current bills, income, and cards with the example?")) return;
+    if (hasEntries() && !window.confirm("Replace the bills, income, cards, and spending in this browser with the example?")) return;
     ui.state = exampleState(new Date());
     ui.selected = 0;
     ui.editing = null;
     resetBillForm();
     resetIncomeForm();
     resetCardForm();
+    resetBucketForm();
     setFormError("");
+    setSpendError("");
     persist();
   });
   $("clear-all").addEventListener("click", () => {
     if (!hasEntries()) return;
-    if (!window.confirm("Remove all bills, income, and cards stored in this browser?")) return;
+    if (!window.confirm("Remove all bills, income, cards, and spending stored in this browser?")) return;
     ui.state = emptyState();
     ui.selected = 0;
     ui.editing = null;
     resetBillForm();
     resetIncomeForm();
     resetCardForm();
+    resetBucketForm();
     setFormError("");
+    setSpendError("");
     persist();
   });
   $("download-csv").addEventListener("click", downloadCsv);
@@ -566,7 +813,7 @@ function bind() {
   });
   document.addEventListener("click", (event) => {
     const week = event.target.closest("[data-week]");
-    if (week && $("plan").contains(week)) {
+    if (week && ($("plan").contains(week) || $("spend").contains(week))) {
       ui.selected = Number(week.dataset.week);
       render();
       return;
@@ -577,10 +824,17 @@ function bind() {
       if (edit.dataset.edit === "bill") editBill(id);
       if (edit.dataset.edit === "income") editIncome(id);
       if (edit.dataset.edit === "card") editCard(id);
+      if (edit.dataset.edit === "bucket") editBucket(id);
       return;
     }
     const remove = event.target.closest("[data-delete]");
-    if (remove) deleteBy(remove.dataset.delete, remove.dataset.id);
+    if (remove) deleteBy(remove.dataset.delete, remove.dataset.id, remove.dataset.bucket);
+  });
+  document.addEventListener("submit", (event) => {
+    const form = event.target;
+    if (!(form instanceof HTMLFormElement) || !form.classList.contains("tx-form")) return;
+    event.preventDefault();
+    addTransaction(form);
   });
   $("plan").addEventListener("change", (event) => {
     if (event.target.id !== "week-count") return;

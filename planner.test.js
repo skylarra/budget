@@ -8,6 +8,7 @@ import {
   splitCents,
   stateToCsv,
   toCents,
+  weekDots,
   weekStartsAfterThrough,
 } from "./planner.js";
 
@@ -196,6 +197,10 @@ describe("csv backup", () => {
     assert.equal(after.reserveCents, before.reserveCents);
     assert.equal(after.leftoverCents, before.leftoverCents);
     assert.equal(after.payments[0].amountCents, before.payments[0].amountCents);
+    assert.equal(restored.buckets[0].name, "Groceries");
+    assert.equal(restored.buckets[0].limit, 150);
+    assert.equal(restored.buckets[0].transactions[0].amount, 42.18);
+    assert.equal(restored.buckets[0].transactions[0].date, "2026-10-21");
   });
 
   it("keeps commas, quotes, and a Friday week start", () => {
@@ -241,6 +246,44 @@ describe("csv backup", () => {
       ].join("\n")),
       /Amex/,
     );
+  });
+
+  it("fills three of four dots when one week is left", () => {
+    assert.deepEqual(weekDots(3, 4, "saving"), { filled: 3, total: 4 });
+    assert.deepEqual(weekDots(2, 4, "saving"), { filled: 2, total: 4 });
+    assert.deepEqual(weekDots(4, 4, "due"), { filled: 4, total: 4 });
+    assert.deepEqual(weekDots(4, 5, "saving"), { filled: 3, total: 4 });
+    assert.deepEqual(weekDots(1, 5, "saving"), { filled: 1, total: 4 });
+    assert.deepEqual(weekDots(0, 4, "saving"), { filled: 0, total: 4 });
+  });
+
+  it("round-trips a grocery bucket and its transactions", () => {
+    const restored = csvToState(stateToCsv({
+      weekStartsOn: 1,
+      cards: [],
+      bills: [],
+      incomes: [],
+      buckets: [{
+        id: "groceries",
+        name: "Groceries",
+        limit: 150,
+        transactions: [{ id: "market", name: "Market", amount: 42.18, date: "2026-10-21" }],
+      }],
+    }));
+    assert.equal(restored.buckets[0].name, "Groceries");
+    assert.equal(restored.buckets[0].limit, 150);
+    assert.equal(restored.buckets[0].transactions[0].name, "Market");
+    assert.equal(restored.buckets[0].transactions[0].amount, 42.18);
+    assert.equal(restored.buckets[0].transactions[0].date, "2026-10-21");
+  });
+
+  it("keeps an older backup that has no spending column", () => {
+    const restored = csvToState([
+      "type,name,amount,date,frequency,paid_from,card_due_day,week_starts",
+      "bill,Gym,40.00,2026-11-08,monthly,checking,,",
+    ].join("\n"));
+    assert.equal(restored.bills[0].name, "Gym");
+    assert.deepEqual(restored.buckets, []);
   });
 
   it("rejects a file without replacing anything when a row is invalid", () => {

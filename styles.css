@@ -149,7 +149,64 @@ h3 {
   border-top: 1px solid var(--line);
 }
 
-.lines b, .saved b { display: block; font-weight: 600; }
+.lines b, .saved b { font-weight: 600; }
+
+.line-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+.dots { display: inline-flex; gap: 4px; }
+
+.dot {
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--ink);
+  border-radius: 50%;
+  background: transparent;
+}
+
+.dot.is-on { background: var(--ink); }
+
+.tabs {
+  display: flex;
+  gap: 18px;
+  margin-top: 18px;
+  border-bottom: 1px solid var(--ink);
+}
+
+.tab {
+  background: transparent;
+  color: var(--muted);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  padding: 8px 0;
+  margin-bottom: -1px;
+  cursor: pointer;
+}
+
+.tab.is-selected { color: var(--ink); border-bottom-color: var(--ink); }
+
+.meter {
+  height: 8px;
+  margin-top: 8px;
+  background: var(--paper-2);
+  border: 1px solid var(--line);
+}
+
+.meter span { display: block; height: 100%; background: var(--green); }
+
+.meter.is-over span { background: var(--clay); }
+
+.tx-form {
+  display: grid;
+  grid-template-columns: 1.4fr 0.7fr 0.9fr auto;
+  gap: 8px;
+  align-items: end;
+  margin: 8px 0 4px;
+}
+
+.bucket-block { margin-top: 22px; }
+
+.bucket-side { display: flex; align-items: center; gap: 12px; }
 
 .lines small, .saved small { display: block; color: var(--muted); }
 
@@ -162,6 +219,11 @@ h3 {
 .money.out { color: var(--clay); }
 
 .week-scroll { overflow-x: auto; }
+
+.week-head.spend-week, .week-row.spend-week {
+  grid-template-columns: 1.4fr 1fr;
+  min-width: 0;
+}
 
 .week-head, .week-row {
   display: grid;
@@ -246,4 +308,5 @@ input, select {
   .metrics { flex-direction: column; }
   .metrics p + p { border-left: 0; border-top: 1px solid var(--line); padding-left: 0; }
   h1 { font-size: 1.7rem; }
+  .tx-form { grid-template-columns: 1fr; }
 }
