@@ -1,8 +1,12 @@
 # Paycheck planner
 
-A single-page planner for bills, paycheck set-asides, credit card payments, and what is left each week. There is no server. Bills, income, and cards are saved in this browser.
+A single-page planner for bills, paycheck set-asides, credit card payments, and what is left each week. There is no server. Bills, income, cards, and spending are saved in this browser.
 
-Download a CSV to keep a backup. Upload that same file to restore it, including on another computer.
+Each bill shows four dots. Filled dots are the weeks of that bill that should already be in the account, so a bill due next week has three dots filled.
+
+The Spending tab holds weekly buckets such as groceries. Add transactions under a bucket to see what is left of that week's limit.
+
+Download a CSV to keep a backup. Upload that same file to restore it, including on another computer. An older backup without a spending column still loads.
 
 ## Host it on GitHub Pages
 

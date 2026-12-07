@@ -48,6 +48,19 @@ export function toCents(amount) {
   return Math.round(n * 100);
 }
 
+// Four dots stand for the weeks a bill is saved across. A bill due next week
+// has three weeks already counted, so three dots are filled.
+export function weekDots(weeksElapsed, weekCount, status) {
+  const total = 4;
+  const elapsed = Math.max(0, Number(weeksElapsed) || 0);
+  const count = Math.max(1, Number(weekCount) || 1);
+  if (status === "due" || status === "ready" || elapsed >= count) return { filled: total, total };
+  let filled = Math.round((elapsed / count) * total);
+  if (elapsed > 0 && filled < 1) filled = 1;
+  if (filled > total - 1) filled = total - 1;
+  return { filled, total };
+}
+
 export function formatMoney(cents) {
   const sign = cents < 0 ? "-" : "";
   const abs = Math.abs(cents);
@@ -386,13 +399,40 @@ export function exampleState(today = new Date()) {
         frequency: "weekly",
       },
     ],
+    buckets: [
+      {
+        id: "groceries",
+        name: "Groceries",
+        limit: 150,
+        transactions: [
+          { id: "market", name: "Market", amount: 42.18, date: toISO(addDays(startOfWeek(day, 1), 2)) },
+        ],
+      },
+    ],
   };
 }
 
 export const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 export function emptyState() {
-  return { weekStartsOn: 1, bills: [], incomes: [], cards: [] };
+  return { weekStartsOn: 1, bills: [], incomes: [], cards: [], buckets: [] };
+}
+
+function normalizeBuckets(value) {
+  if (!Array.isArray(value)) return [];
+  return value.filter((bucket) => bucket && bucket.name).map((bucket, index) => ({
+    id: bucket.id || `bucket-${index + 1}`,
+    name: String(bucket.name),
+    limit: Number(bucket.limit) > 0 ? Math.round(Number(bucket.limit) * 100) / 100 : 0,
+    transactions: Array.isArray(bucket.transactions)
+      ? bucket.transactions.filter((item) => item && item.date && Number(item.amount) > 0).map((item, txIndex) => ({
+        id: item.id || `tx-${index + 1}-${txIndex + 1}`,
+        name: String(item.name || "Spending"),
+        amount: Math.round(Number(item.amount) * 100) / 100,
+        date: String(item.date),
+      }))
+      : [],
+  }));
 }
 
 const STORAGE_KEY = "paycheck-planner-v1";
@@ -408,6 +448,7 @@ export function loadState() {
       bills: Array.isArray(parsed.bills) ? parsed.bills : [],
       incomes: Array.isArray(parsed.incomes) ? parsed.incomes : [],
       cards: Array.isArray(parsed.cards) ? parsed.cards : [],
+      buckets: normalizeBuckets(parsed.buckets),
     };
   } catch {
     return emptyState();
@@ -419,7 +460,8 @@ export function saveState(state) {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
 }
 
-const CSV_HEADERS = ["type", "name", "amount", "date", "frequency", "paid_from", "card_due_day", "week_starts"];
+const CSV_HEADERS = ["type", "name", "amount", "date", "frequency", "paid_from", "card_due_day", "week_starts", "bucket"];
+const REQUIRED_HEADERS = ["type", "name", "amount", "date", "frequency", "paid_from", "card_due_day", "week_starts"];
 
 const FREQUENCY_ALIASES = {
   weekly: "weekly",
@@ -550,29 +592,33 @@ function parseWeekStart(value) {
   return Object.prototype.hasOwnProperty.call(WEEKDAY_ALIASES, text) ? WEEKDAY_ALIASES[text] : null;
 }
 
+function csvLine(type, name, amount, date, frequency, paidFrom, dueDay, weekStarts, bucket) {
+  return csvRow([type, name, amount, date, frequency, paidFrom, dueDay, weekStarts, bucket]);
+}
+
 export function stateToCsv(state) {
   const lines = [CSV_HEADERS.join(",")];
   const weekName = WEEKDAYS[Number.isInteger(state.weekStartsOn) ? state.weekStartsOn : 1];
-  lines.push(csvRow(["settings", "", "", "", "", "", "", weekName]));
+  lines.push(csvLine("settings", "", "", "", "", "", "", weekName, ""));
   (state.cards || []).forEach((card) => {
-    lines.push(csvRow(["card", card.name, "", "", "", "", card.dueDay, ""]));
+    lines.push(csvLine("card", card.name, "", "", "", "", card.dueDay, "", ""));
   });
   (state.bills || []).forEach((bill) => {
     const card = (state.cards || []).find((item) => item.id === bill.payFrom);
-    const paidFrom = card ? card.name : "checking";
-    lines.push(csvRow([
+    lines.push(csvLine(
       "bill",
       bill.name,
       Number(bill.amount).toFixed(2),
       bill.dueDate,
       bill.frequency,
-      paidFrom,
+      card ? card.name : "checking",
       "",
       "",
-    ]));
+      "",
+    ));
   });
   (state.incomes || []).forEach((income) => {
-    lines.push(csvRow([
+    lines.push(csvLine(
       "income",
       income.name,
       Number(income.amount).toFixed(2),
@@ -581,7 +627,24 @@ export function stateToCsv(state) {
       "",
       "",
       "",
-    ]));
+      "",
+    ));
+  });
+  (state.buckets || []).forEach((bucket) => {
+    lines.push(csvLine("bucket", bucket.name, Number(bucket.limit).toFixed(2), "", "", "", "", "", ""));
+    (bucket.transactions || []).forEach((item) => {
+      lines.push(csvLine(
+        "transaction",
+        item.name,
+        Number(item.amount).toFixed(2),
+        item.date,
+        "",
+        "",
+        "",
+        "",
+        bucket.name,
+      ));
+    });
   });
   return `${lines.join("\r\n")}\r\n`;
 }
@@ -596,7 +659,7 @@ export function csvToState(text) {
   const table = parseCsv(source);
   if (!table.length) throw new Error("The file is empty.");
   const header = table[0].map((name) => String(name).trim().toLowerCase());
-  const missing = CSV_HEADERS.filter((name) => !header.includes(name));
+  const missing = REQUIRED_HEADERS.filter((name) => !header.includes(name));
   if (missing.length) {
     throw new Error(`Missing column ${missing.map((name) => `"${name}"`).join(", ")}. Download a backup from this page and use those column names.`);
   }
@@ -606,8 +669,11 @@ export function csvToState(text) {
   const cards = [];
   const bills = [];
   const incomes = [];
+  const buckets = [];
+  const transactions = [];
   let weekStartsOn = 1;
   const cardNames = new Set();
+  const bucketNames = new Set();
 
   table.slice(1).forEach((row, offset) => {
     const rowNumber = offset + 2;
@@ -671,7 +737,35 @@ export function csvToState(text) {
       return;
     }
 
-    errors.push(`Row ${rowNumber}: unknown type "${type || "(blank)"}". Use settings, card, bill, or income.`);
+    if (type === "bucket") {
+      const limit = parseMoneyCell(cell(row, index.amount));
+      if (!name) errors.push(`Row ${rowNumber}: a spending bucket needs a name.`);
+      if (limit == null) errors.push(`Row ${rowNumber}: bucket ${label} needs a weekly limit greater than 0.`);
+      if (!name || limit == null) return;
+      const key = name.toLowerCase();
+      if (bucketNames.has(key)) {
+        errors.push(`Row ${rowNumber}: bucket ${label} is listed more than once.`);
+        return;
+      }
+      bucketNames.add(key);
+      buckets.push({ id: `bucket-${buckets.length + 1}`, name, limit, transactions: [] });
+      return;
+    }
+
+    if (type === "transaction") {
+      const amount = parseMoneyCell(cell(row, index.amount));
+      const date = parseDateCell(cell(row, index.date));
+      const bucketName = cell(row, index.bucket);
+      if (!name) errors.push(`Row ${rowNumber}: a transaction needs a name.`);
+      if (amount == null) errors.push(`Row ${rowNumber}: transaction ${label} needs an amount greater than 0.`);
+      if (!date) errors.push(`Row ${rowNumber}: transaction ${label} needs a date.`);
+      if (!bucketName) errors.push(`Row ${rowNumber}: transaction ${label} needs a bucket name.`);
+      if (!name || amount == null || !date || !bucketName) return;
+      transactions.push({ name, amount, date, bucketName });
+      return;
+    }
+
+    errors.push(`Row ${rowNumber}: unknown type "${type || "(blank)"}". Use settings, card, bill, income, bucket, or transaction.`);
   });
 
   const linkedBills = bills.map((bill, position) => {
@@ -701,6 +795,20 @@ export function csvToState(text) {
     };
   }).filter(Boolean);
 
+  transactions.forEach((item) => {
+    const bucket = buckets.find((entry) => entry.name.toLowerCase() === item.bucketName.toLowerCase());
+    if (!bucket) {
+      errors.push(`Transaction "${item.name}" is in "${item.bucketName}", and that bucket is not in the file.`);
+      return;
+    }
+    bucket.transactions.push({
+      id: `${bucket.id}-tx-${bucket.transactions.length + 1}`,
+      name: item.name,
+      amount: item.amount,
+      date: item.date,
+    });
+  });
+
   if (errors.length) {
     throw new Error(errors.join(" "));
   }
@@ -716,5 +824,6 @@ export function csvToState(text) {
       date: income.date,
       frequency: income.frequency,
     })),
+    buckets,
   };
 }

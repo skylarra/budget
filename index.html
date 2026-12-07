@@ -29,6 +29,11 @@
       </div>
     </header>
     <p id="backup-message" class="backup-message" hidden></p>
+    <nav class="tabs" aria-label="Sections">
+      <button type="button" class="tab is-selected" id="tab-paycheck" aria-selected="true">Paycheck</button>
+      <button type="button" class="tab" id="tab-spending" aria-selected="false">Spending</button>
+    </nav>
+    <div id="paycheck-view">
     <div id="layout" class="layout">
       <main id="plan" class="plan" aria-live="polite"></main>
       <aside class="editors">
@@ -136,8 +141,33 @@
         </section>
       </aside>
     </div>
+    </div>
+    <div id="spending-view" class="layout" hidden>
+      <main id="spend" class="plan"></main>
+      <aside class="editors">
+        <p id="spend-error" class="form-error" role="alert" hidden></p>
+        <section>
+          <h2>Weekly bucket</h2>
+          <form id="bucket-form">
+            <label>
+              Name
+              <input id="bucket-name" autocomplete="off">
+            </label>
+            <label>
+              Weekly limit
+              <input id="bucket-limit" type="number" min="0.01" step="0.01" inputmode="decimal">
+            </label>
+            <p class="field-help">Transactions dated in the selected week count against this limit.</p>
+            <div class="form-actions">
+              <button type="submit" class="button" id="bucket-submit">Add bucket</button>
+              <button type="button" class="button ghost" id="bucket-cancel" hidden>Cancel</button>
+            </div>
+          </form>
+        </section>
+      </aside>
+    </div>
     <footer class="footer">
-      <p>Saved in this browser only. Download a CSV before you clear this browser or move to another computer, then upload that file to restore the same bills, income, and cards.</p>
+      <p>Saved in this browser only. Download a CSV before you clear this browser or move to another computer, then upload that file to restore the same bills, income, cards, and spending.</p>
     </footer>
   </div>
   <noscript>
